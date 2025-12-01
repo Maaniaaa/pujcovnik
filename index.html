@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HelcEshop</title>
+    <!-- Bootstrap 5 CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Ikony -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
+    <!-- Kalendář Flatpickr -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+    
+    <style>
+        body { background-color: #f4f6f9; }
+        
+        /* LOGO A NAVBAR */
+        .navbar-logo {
+            height: 100px;
+            width: auto;
+            margin-right: 10px;
+            border-radius: 4px; /* Volitelné zaoblení */
+        }
+        
+        /* KARTY A FOTKY */
+        .card-img-wrapper {
+            height: 200px;
+            background-color: #fff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-bottom: 1px solid #eee;
+            position: relative;
+            overflow: hidden;
+        }
+        .card-img-top {
+            max-height: 100%;
+            max-width: 100%;
+            width: auto;
+            height: auto;
+            object-fit: contain; /* Fotka se vždy vejde celá */
+        }
+        .badge-category { position: absolute; top: 10px; right: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        
+        /* GLOBÁLNÍ LIŠTA */
+        .global-date-bar { 
+            background: #fff; 
+            border-bottom: 1px solid #ddd; 
+            padding: 15px 0; 
+            position: sticky; 
+            top: 56px; /* Výška navbaru */
+            z-index: 900; 
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05); 
+        }
+        
+        /* INPUT PRO ČÍSLA (Vzhled) */
+        /* Skryjeme výchozí šipky prohlížeče, máme vlastní tlačítka */
+        input[type=number]::-webkit-inner-spin-button, 
+        input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+        .qty-input { font-weight: bold; font-size: 1.1rem; border-left: 0; border-right: 0; background-color: #fff !important; }
+
+        /* KALENDÁŘ */
+        .flatpickr-day.selected { background: #0d6efd !important; border-color: #0d6efd !important; }
+        .flatpickr-day.disabled { background: #f8d7da !important; color: #842029 !important; text-decoration: line-through; opacity: 0.9; }
+        
+        /* LOADER */
+        .loading-overlay { 
+            position: fixed; top:0; left:0; width:100%; height:100%; 
+            background: rgba(255,255,255,0.98); z-index: 9999; 
+            display: flex; justify-content: center; align-items: center; flex-direction: column; 
+        }
+        .loading-text { font-size: 1.2rem; font-weight: bold; color: #555; margin-top: 15px; min-height: 30px; }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <!-- 1. LOADER -->
+    <div v-if="loading" class="loading-overlay">
+        <div class="spinner-border text-primary" style="width: 3rem; height: 3rem;" role="status"></div>
+        <div class="loading-text">{{ loadingMessage }}</div>
+    </div>
+
+    <!-- 2. HORNÍ MENU S LOGEM -->
+    <nav class="navbar navbar-dark bg-dark sticky-top">
+        <div class="container">
+            <!-- Logo a Název -->
+            <a class="navbar-brand fw-bold d-flex align-items-center" href="#">
+                <!-- ZMĚNA: Použit spolehlivější formát odkazu lh3.googleusercontent.com -->
+                <img src="https://lh3.googleusercontent.com/d/1AcNll_Oib4RgvKakLXnUlbkUn_VnQ38a" 
+                     alt="Logo" 
+                     class="navbar-logo"
+                     onerror="this.style.display='none'"> <!-- Pokud se nepovede, skryje se, aby nebyla ikonka chyby -->
+                HelcEshop - interní e-shop jedničky na trhu
+            </a>
+            
+            <button class="btn btn-outline-light position-relative" @click="openCart">
+                <i class="bi bi-cart3"></i>
+                <span v-if="cartTotalItems > 0" class="badge rounded-pill bg-danger position-absolute top-0 start-100 translate-middle">
+                    {{ cartTotalItems }}
+                </span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- 3. VÝBĚR TERMÍNU (GLOBÁLNÍ) -->
+    <div class="global-date-bar">
+        <div class="container">
+            <div class="d-flex align-items-center gap-2">
+                <i class="bi bi-calendar-range text-primary fs-4"></i>
+                <div class="flex-grow-1">
+                    <input type="text" id="global-date-picker" class="form-control form-control-sm fw-bold" placeholder="Klikni sem a vyber termín akce...">
+                </div>
+                <button v-if="globalDateRange.length" class="btn btn-sm btn-outline-danger" @click="clearGlobalDate" title="Zrušit výběr">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 4. HLAVNÍ OBSAH -->
+    <div class="container py-4">
+        <!-- Kategorie -->
+        <div class="mb-4 d-flex gap-2 overflow-auto pb-2">
+            <button class="btn rounded-pill" :class="selectedCategory === 'Vše' ? 'btn-dark' : 'btn-outline-secondary'" @click="selectedCategory = 'Vše'">Vše</button>
+            <button v-for="cat in categories" :key="cat" class="btn rounded-pill" :class="selectedCategory === cat ? 'btn-dark' : 'btn-outline-secondary'" @click="selectedCategory = cat">{{ cat }}</button>
+        </div>
+
+        <!-- Grid zboží -->
+        <div class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-4">
+            <div class="col" v-for="item in filteredItems" :key="item.id">
+                <div class="card h-100 shadow-sm border-0">
+                    <div class="card-img-wrapper">
+                        <img :src="item.foto || 'https://placehold.co/300x200?text=Bez+fotky'" class="card-img-top" :alt="item.nazev">
+                    </div>
+                    <span class="badge bg-warning text-dark badge-category">{{ item.kategorie }}</span>
+                    
+                    <div class="card-body d-flex flex-column">
+                        <div class="d-flex justify-content-between align-items-start mb-2">
+                            <h5 class="card-title mb-0">{{ item.nazev }}</h5>
+                            <span class="badge bg-secondary">{{ item.kapacita }} {{ item.jednotka }} celkem</span>
+                        </div>
+                        <p class="card-text text-muted small mb-3">{{ item.popis }}</p>
+                        
+                        <div class="mt-auto">
+                            <!-- A) MÁME VYBRANÝ TERMÍN -->
+                            <div v-if="globalDateRange.length">
+                                <!-- Výpočet dostupnosti -->
+                                <div v-if="getAvailability(item, globalDateRange[0], globalDateRange[1]) > 0">
+                                    <div class="mb-2 text-success small fw-bold">
+                                        Volno: {{ getAvailability(item, globalDateRange[0], globalDateRange[1]) }} {{ item.jednotka }}
+                                    </div>
+                                    
+                                    <!-- Input pro zadání počtu -->
+                                    <div class="input-group">
+                                        <button class="btn btn-outline-secondary" type="button" 
+                                            @click="changeQty(item, -1, getAvailability(item, globalDateRange[0], globalDateRange[1]))">-</button>
+                                        
+                                        <input type="number" class="form-control text-center qty-input" 
+                                               v-model.number="item.tempCount" 
+                                               @change="validateQty(item, getAvailability(item, globalDateRange[0], globalDateRange[1]))">
+                                        
+                                        <button class="btn btn-outline-secondary" type="button" 
+                                            @click="changeQty(item, 1, getAvailability(item, globalDateRange[0], globalDateRange[1]))">+</button>
+                                    </div>
+                                    
+                                    <button class="btn btn-primary w-100 mt-2" @click="quickAddWithCount(item)">
+                                        <i class="bi bi-cart-plus"></i> Do košíku
+                                    </button>
+                                </div>
+                                <div v-else>
+                                    <button class="btn btn-secondary w-100 disabled">
+                                        <i class="bi bi-slash-circle"></i> V termínu obsazeno
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- B) NEMÁME TERMÍN (Otevřít kalendář) -->
+                            <div v-else>
+                                <button class="btn btn-outline-primary w-100" @click="openItemModal(item)">
+                                    <i class="bi bi-calendar-event"></i> Vybrat termín
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5. MODÁL: DETAIL (Individuální rezervace) -->
+    <div class="modal fade" id="itemModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content" v-if="currentItem">
+                <div class="modal-header">
+                    <h5 class="modal-title">{{ currentItem.nazev }}</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body text-center">
+                    <p class="small text-muted">Vyberte termín v kalendáři:</p>
+                    <input type="text" id="date-picker" class="form-control text-center fw-bold mb-3" placeholder="Vyberte termín">
+                    
+                    <div v-if="modalSelectedDates.length" class="mt-3 p-3 bg-light rounded border">
+                        <label class="form-label fw-bold">Počet ({{ currentItem.jednotka }}):</label>
+                        
+                        <div class="d-flex justify-content-center align-items-center gap-2 mb-2">
+                            <button class="btn btn-outline-secondary" @click="changeModalQty(-1)">-</button>
+                            <input type="number" class="form-control text-center fw-bold qty-input" style="width: 80px;" 
+                                   v-model.number="modalCount" 
+                                   @change="validateModalQty()">
+                            <button class="btn btn-outline-secondary" @click="changeModalQty(1)">+</button>
+                        </div>
+                        
+                        <div class="small" :class="maxAvailableInModal > 0 ? 'text-success' : 'text-danger'">
+                            Dostupné v tomto termínu: {{ maxAvailableInModal }} {{ currentItem.jednotka }}
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-primary w-100" @click="addToCartFromModal" 
+                            :disabled="!modalSelectedDates.length || maxAvailableInModal < 1">
+                        Vložit do košíku
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 6. MODÁL: KOŠÍK -->
+    <div class="modal fade" id="cartModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header bg-light">
+                    <h5 class="modal-title"><i class="bi bi-cart-check"></i> Košík</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <table class="table align-middle" v-if="cart.length">
+                        <thead class="table-light"><tr><th>Položka</th><th>Termín</th><th>Počet</th><th></th></tr></thead>
+                        <tbody>
+                            <tr v-for="(c, i) in cart" :key="i">
+                                <td><strong>{{ c.itemName }}</strong></td>
+                                <td class="small">{{ c.dateDisplay }}</td>
+                                <td class="fw-bold">{{ c.count }} {{ c.unit }}</td>
+                                <td class="text-end">
+                                    <button class="btn btn-sm btn-outline-danger" @click="removeFromCart(i)">
+                                        <i class="bi bi-trash"></i>
+                                    </button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    
+                    <div v-else class="text-center py-5 text-muted">
+                        <i class="bi bi-basket fs-1 d-block mb-3"></i>
+                        Košík je prázdný.
+                    </div>
+                    
+                    <div class="bg-light p-3 rounded mt-4">
+                        <h6 class="fw-bold">Dokončení rezervace</h6>
+                        <div class="mb-2">
+                            <label class="form-label small">Váš Email <span class="text-danger">*</span></label>
+                            <input type="email" class="form-control" v-model="userEmail" placeholder="jan.novak@skaut.cz">
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small">Poznámka</label>
+                            <textarea class="form-control" v-model="userNote" rows="2" placeholder="Např. vyzvednu v pátek v 17:00"></textarea>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-success w-100 fw-bold py-2" @click="submitOrder" :disabled="!cart.length || !userEmail || sending">
+                        <span v-if="sending" class="spinner-border spinner-border-sm me-2"></span>
+                        {{ sending ? 'Odesílám...' : 'Závazně rezervovat' }}
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<!-- JAVASCRIPT KNIHOVNY -->
+<script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+<script src="https://npmcdn.com/flatpickr/dist/l10n/cs.js"></script>
+
+<script>
+    // VÁŠ BACKEND SKRIPT
+    const API_URL = "https://script.google.com/macros/s/AKfycbwfBk0wQWDXOlCcN6JF2uzGdfd2FUNGgpD55uWNaoOipQkyQkACMS1NWa9YRwpGEOHy/exec"; 
+
+    const { createApp } = Vue;
+
+    createApp({
+        data() {
+            return {
+                // Loading & Data
+                loading: true,
+                loadingMessage: "Nabíjím nerfky...",
+                items: [],
+                reservations: [],
+                categories: [],
+                selectedCategory: 'Vše',
+                
+                // Globální termín
+                globalDateRange: [],
+                globalPicker: null,
+                
+                // Košík
+                cart: [],
+                
+                // Modal
+                currentItem: null,
+                modalSelectedDates: [],
+                modalCount: 1,
+                maxAvailableInModal: 0,
+                modalPicker: null,
+                itemModalBS: null,
+                cartModalBS: null,
+                
+                // User form
+                userEmail: '',
+                userNote: '',
+                sending: false,
+                loaderInterval: null
+            }
+        },
+        computed: {
+            filteredItems() {
+                if (this.selectedCategory === 'Vše') return this.items;
+                return this.items.filter(i => i.kategorie === this.selectedCategory);
+            },
+            cartTotalItems() {
+                return this.cart.reduce((acc, item) => acc + item.count, 0);
+            }
+        },
+        mounted() {
+            // Vtipné hlášky při načítání
+            const messages = ["Nabíjím nerfky...", "Čistím kotlíky...", "Třídím dajmondy...", "Počítám kolíky...", "Skládám celty...", "Hledám ešusy..."];
+            let msgIndex = 0;
+            this.loaderInterval = setInterval(() => {
+                msgIndex = (msgIndex + 1) % messages.length;
+                this.loadingMessage = messages[msgIndex];
+            }, 1100);
+
+            // Inicializace Bootstrap modalů
+            this.itemModalBS = new bootstrap.Modal(document.getElementById('itemModal'));
+            this.cartModalBS = new bootstrap.Modal(document.getElementById('cartModal'));
+            
+            // Start
+            this.initGlobalPicker();
+            this.fetchData();
+        },
+        methods: {
+            // --- 1. NAČÍTÁNÍ DAT ---
+            async fetchData() {
+                try {
+                    const response = await fetch(API_URL + "?action=getData", {
+                        method: 'GET',
+                        redirect: 'follow',
+                        headers: { "Content-Type": "text/plain;charset=utf-8" }
+                    });
+                    const data = await response.json();
+                    
+                    // Přidáme pomocnou proměnnou pro input v kartě
+                    this.items = data.inventory.map(item => ({
+                        ...item,
+                        tempCount: 1 // Každá karta má svůj vlastní "mini formulář"
+                    }));
+                    
+                    this.reservations = data.reservations;
+                    this.categories = [...new Set(this.items.map(i => i.kategorie))];
+                    
+                } catch (e) {
+                    alert("Chyba načítání dat: " + e);
+                } finally {
+                    clearInterval(this.loaderInterval);
+                    this.loading = false;
+                }
+            },
+
+            // --- 2. VÝPOČET DOSTUPNOSTI ---
+            getAvailability(item, start, end) {
+                if (!start) return item.kapacita;
+                end = end || start;
+                
+                let s = new Date(start); s.setHours(0,0,0,0);
+                let e = new Date(end); e.setHours(0,0,0,0);
+                
+                let maxUsed = 0;
+                // Projdeme každý den v intervalu
+                for (let d = new Date(s); d <= e; d.setDate(d.getDate() + 1)) {
+                    let currentStr = d.toISOString().split('T')[0];
+                    
+                    // Sečteme rezervace z tabulky
+                    let used = this.reservations
+                        .filter(r => r.itemId == item.id && currentStr >= r.start && currentStr <= r.end)
+                        .reduce((sum, r) => sum + r.count, 0);
+                    
+                    // Sečteme rezervace v košíku (uživatel si je tam právě dal)
+                    let inCart = this.cart
+                        .filter(c => c.itemId == item.id && currentStr >= c.dateFrom && currentStr <= c.dateTo)
+                        .reduce((sum, c) => sum + c.count, 0);
+
+                    if ((used + inCart) > maxUsed) maxUsed = used + inCart;
+                }
+                
+                return Math.max(0, item.kapacita - maxUsed);
+            },
+
+            // --- 3. OVLÁDÁNÍ ČÍSEL (INPUTY) ---
+            changeQty(item, delta, max) {
+                let newVal = item.tempCount + delta;
+                if (newVal >= 1 && newVal <= max) item.tempCount = newVal;
+            },
+            validateQty(item, max) {
+                if (item.tempCount < 1) item.tempCount = 1;
+                if (item.tempCount > max) item.tempCount = max;
+            },
+            
+            changeModalQty(delta) {
+                let newVal = this.modalCount + delta;
+                if (newVal >= 1 && newVal <= this.maxAvailableInModal) this.modalCount = newVal;
+            },
+            validateModalQty() {
+                if (this.modalCount < 1) this.modalCount = 1;
+                if (this.modalCount > this.maxAvailableInModal) this.modalCount = this.maxAvailableInModal;
+            },
+
+            // --- 4. KALENDÁŘE ---
+            initGlobalPicker() {
+                this.globalPicker = flatpickr("#global-date-picker", {
+                    mode: "range", minDate: "today", dateFormat: "d.m.Y", locale: "cs",
+                    onChange: (selectedDates) => { this.globalDateRange = selectedDates; }
+                });
+            },
+            clearGlobalDate() { 
+                this.globalPicker.clear(); 
+                this.globalDateRange = []; 
+            },
+
+            // Otevření modálu pro individuální termín
+            openItemModal(item) {
+                this.currentItem = item;
+                this.modalSelectedDates = [];
+                this.modalCount = 1;
+                this.maxAvailableInModal = 0;
+                this.itemModalBS.show();
+                
+                setTimeout(() => {
+                    if (this.modalPicker) this.modalPicker.destroy();
+                    
+                    this.modalPicker = flatpickr("#date-picker", {
+                        mode: "range", minDate: "today", dateFormat: "Y-m-d", locale: "cs", inline: true,
+                        // Obarvíme dny, které jsou plně obsazené
+                        onDayCreate: (dObj, dStr, fp, dayElem) => {
+                            if (this.getAvailability(item, dayElem.dateObj, dayElem.dateObj) === 0) {
+                                dayElem.classList.add('disabled');
+                            }
+                        },
+                        onChange: (selectedDates) => {
+                            this.modalSelectedDates = selectedDates;
+                            if (selectedDates.length) {
+                                // Přepočítáme dostupnost pro vybraný rozsah
+                                this.maxAvailableInModal = this.getAvailability(
+                                    this.currentItem, 
+                                    selectedDates[0], 
+                                    selectedDates[1] || selectedDates[0]
+                                );
+                                this.modalCount = 1; // Reset na 1
+                            }
+                        }
+                    });
+                }, 200);
+            },
+
+            // --- 5. PRÁCE S KOŠÍKEM ---
+            quickAddWithCount(item) {
+                let s = this.globalDateRange[0]; 
+                let e = this.globalDateRange[1] || s;
+                
+                // Double check dostupnosti
+                let max = this.getAvailability(item, s, e);
+                if (item.tempCount > max) { alert("Tolik kusů už není volných!"); return; }
+
+                this.addToCart(item, item.tempCount, s, e);
+                item.tempCount = 1; // Reset inputu
+            },
+
+            addToCartFromModal() {
+                let s = this.modalSelectedDates[0]; 
+                let e = this.modalSelectedDates[1] || s;
+                this.addToCart(this.currentItem, this.modalCount, s, e);
+                this.itemModalBS.hide();
+            },
+
+            addToCart(item, count, start, end) {
+                this.cart.push({
+                    itemId: item.id, 
+                    itemName: item.nazev, 
+                    count: count, 
+                    unit: item.jednotka,
+                    dateFrom: this.toApi(start), 
+                    dateTo: this.toApi(end),
+                    dateDisplay: start.toLocaleDateString('cs') + (end > start ? ' - ' + end.toLocaleDateString('cs') : '')
+                });
+            },
+
+            openCart() { this.cartModalBS.show(); },
+            removeFromCart(i) { this.cart.splice(i, 1); },
+            
+            // Pomocná: Date objekt -> YYYY-MM-DD string (lokální čas)
+            toApi(d) { 
+                let offset = new Date(d.getTime() - (d.getTimezoneOffset() * 60000)); 
+                return offset.toISOString().split('T')[0]; 
+            },
+
+            // --- 6. ODESLÁNÍ ---
+            async submitOrder() {
+                this.sending = true;
+                try {
+                    // Pro každou položku v košíku pošleme jeden request
+                    const promises = this.cart.map(c => {
+                        return fetch(API_URL, {
+                            method: 'POST',
+                            mode: 'no-cors', // Google Script specifikum
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                action: 'createReservation',
+                                itemId: c.itemId,
+                                itemName: c.itemName,
+                                userEmail: this.userEmail,
+                                dateFrom: c.dateFrom,
+                                dateTo: c.dateTo,
+                                note: this.userNote,
+                                count: c.count
+                            })
+                        });
+                    });
+
+                    await Promise.all(promises);
+                    
+                    // Lokálně "uložíme" rezervace, aby se okamžitě projevily bez refreshe
+                    this.cart.forEach(c => {
+                        this.reservations.push({ 
+                            itemId: c.itemId, 
+                            start: c.dateFrom, 
+                            end: c.dateTo, 
+                            count: c.count 
+                        });
+                    });
+                    
+                    alert("Rezervace byla úspěšně odeslána! Potvrzení přijde na email.");
+                    this.cart = [];
+                    this.cartModalBS.hide();
+                    
+                } catch (e) {
+                    alert("Chyba při odesílání: " + e);
+                } finally {
+                    this.sending = false;
+                }
+            }
+        }
+    }).mount('#app');
+</script>
+
+</body>
+</html>
